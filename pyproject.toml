@@ -1,0 +1,10 @@
+[project]
+name = "spider-robot-sim"
+version = "0.1.0"
+description = "MuJoCo simulation, gait training and ESP32 gait export for the 8-servo spider robot"
+requires-python = ">=3.12"
+dependencies = [
+    "mujoco>=4.0.1",
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+]

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spider Robot - USB control</title>
+<style>
+  :root { --bg:#0b0f16; --card:#141b27; --line:#25324a; --acc:#00c8ff; --txt:#e8eef7; --mut:#8fa3bd; --bad:#ff5d6c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:16px/1.4 "Segoe UI",system-ui,sans-serif; padding:16px; max-width:760px; margin-inline:auto; }
+  h1 { font-size:22px; margin:0 0 4px; letter-spacing:1px; }
+  .sub { color:var(--mut); font-size:13px; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+  .dot { width:12px; height:12px; border-radius:50%; background:var(--bad); }
+  .dot.on { background:#2ee59d; }
+  button { font:inherit; color:var(--txt); background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 10px; cursor:pointer; touch-action:manipulation; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:active:not(:disabled) { background:#1b2a42; transform:scale(.98); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  button.main { background:var(--acc); color:#04121a; border:none; font-weight:700; padding:12px 18px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:10px; }
+  .dpad { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; max-width:340px; margin:0 auto 6px; }
+  .dpad button { font-size:17px; font-weight:600; padding:18px 6px; }
+  .sec { margin:18px 0 8px; color:var(--mut); font-size:13px; text-transform:uppercase; letter-spacing:1.5px; }
+  .stop { background:#3a1620; border-color:#7a2535; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .row button { flex:1; min-width:90px; }
+  #log { background:#070a10; border:1px solid var(--line); border-radius:10px; padding:10px; height:130px; overflow:auto; font:12px/1.5 Consolas,monospace; color:#9fe8c8; white-space:pre-wrap; }
+  #spd { font-weight:700; min-width:70px; text-align:center; }
+  .note { color:var(--mut); font-size:12px; margin-top:10px; }
+</style>
+</head>
+<body>
+<h1>SPIDER ROBOT</h1>
+<div class="sub">USB cable remote &middot; ESP32 &middot; 14 actions</div>
+
+<div class="bar">
+  <button class="main" id="conn">Connect</button>
+  <span class="dot" id="dot"></span><span id="state">Not connected</span>
+</div>
+
+<div class="sec">Move</div>
+<div class="dpad">
+  <span></span><button data-c="walk">&#9650; Walk</button><span></span>
+  <button data-c="left">&#9664; Left</button><button class="stop" data-c="stand">Stand</button><button data-c="right">Right &#9654;</button>
+  <span></span><button data-c="back">&#9660; Back</button><span></span>
+</div>
+
+<div class="sec">Actions</div>
+<div class="grid">
+  <button data-c="hi">Hi</button>
+  <button data-c="dance">Dance</button>
+  <button data-c="sit">Sit</button>
+  <button data-c="nap">Nap</button>
+  <button data-c="float">Float</button>
+  <button data-c="pushup">Push-up</button>
+  <button data-c="bow">Bow</button>
+  <button data-c="wiggle">Wiggle</button>
+  <button data-c="stretch">Stretch</button>
+</div>
+
+<div class="sec">Speed</div>
+<div class="row">
+  <button data-c="-">&minus; Slower</button>
+  <span id="spd">x 1.0</span>
+  <button data-c="+">Faster +</button>
+</div>
+
+<div class="sec">Setup</div>
+<div class="row">
+  <button data-c="off">Servos off (limp)</button>
+  <button data-c="status">Status</button>
+  <button data-c="flip hips">Flip hips</button>
+  <button data-c="flip knees">Flip knees</button>
+</div>
+
+<div class="sec">Robot replies</div>
+<div id="log"></div>
+<div class="note">
+  Plug the robot in with a USB <b>data</b> cable, upload <code>robot_player.ino</code>, close the Arduino Serial Monitor
+  (only one program can use the port), then press Connect and choose the COM port. Chrome or Edge on a PC.
+</div>
+
+<script>
+// USB control over the cable (Web Serial). Use with robot_player.ino (no radio), 115200 baud.
+let port = null, writer = null, reader = null, buf = "", speed = 1.0, keepReading = false;
+const $ = id => document.getElementById(id);
+const cmdButtons = [...document.querySelectorAll("[data-c]")];
+const log = s => { const l = $("log"); l.textContent += s + "\n"; l.scrollTop = l.scrollHeight; };
+
+function setUi(on, text) {
+  $("dot").classList.toggle("on", on); $("state").textContent = text;
+  $("conn").textContent = on ? "Disconnect" : "Connect";
+  cmdButtons.forEach(b => b.disabled = !on);
+}
+setUi(false, "Not connected");
+
+function handleLine(line) {
+  if (!line) return;
+  log("< " + line);
+  const m = line.match(/^speed ([\d.]+)/); if (m) { speed = parseFloat(m[1]); $("spd").textContent = "x " + speed.toFixed(2); }
+  const j = line.match(/"speed":([\d.]+)/); if (j) { speed = parseFloat(j[1]); $("spd").textContent = "x " + speed.toFixed(2); }
+}
+
+async function readLoop() {
+  const dec = new TextDecoder();
+  while (keepReading && port.readable) {
+    reader = port.readable.getReader();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value);
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) { handleLine(buf.slice(0, i).trim()); buf = buf.slice(i + 1); }
+      }
+    } catch (e) { log("! " + e.message); }
+    finally { reader.releaseLock(); }
+  }
+}
+
+async function connect() {
+  if (!("serial" in navigator)) { alert("This browser has no Web Serial. Use Chrome or Edge on a PC."); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    writer = port.writable.getWriter();
+    keepReading = true; readLoop();
+    setUi(true, "Connected (USB)"); log("-- connected");
+    setTimeout(() => send("status"), 400);
+  } catch (err) { setUi(false, "Not connected"); log("! " + err.message); }
+}
+
+async function disconnect() {
+  keepReading = false;
+  try { if (reader) await reader.cancel(); } catch (e) {}
+  try { if (writer) { writer.releaseLock(); } } catch (e) {}
+  try { if (port) await port.close(); } catch (e) {}
+  port = writer = reader = null; setUi(false, "Disconnected"); log("-- disconnected");
+}
+
+async function send(c) {
+  if (!writer) return;
+  try { await writer.write(new TextEncoder().encode(c + "\n")); log("> " + c); }
+  catch (err) { log("! " + err.message); }
+}
+
+$("conn").onclick = () => { if (port) disconnect(); else connect(); };
+cmdButtons.forEach(b => b.onclick = () => send(b.dataset.c));
+</script>
+</body>
+</html>
