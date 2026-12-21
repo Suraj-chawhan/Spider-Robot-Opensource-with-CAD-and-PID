@@ -4,12 +4,12 @@
 2 × 18650 + 5 V booster. Built from the Blender CAD `..\sprider robot 2.blend`. Gaits are tuned and
 **trained** in simulation, then exported as tables (`gaits.h`) for the ESP32.
 
-Same workflow as `D:\HARDWARE_PROJECTS\QUDRAPEL 4 SERVO`, extended from 4 to 8 servos.
+
 
 ## Setup (uv)
 
 ```powershell
-cd "D:\HARDWARE_PROJECTS\Spider Robot\Spider robot sim"
+cd "Spider robot sim"
 uv sync
 ```
 
